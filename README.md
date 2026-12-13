@@ -1,15 +1,44 @@
-# Daztaller
+<p align="center">
+  <img src="app/src-tauri/icons/icon.svg" alt="" width="112" />
+</p>
 
-A Windows app that installs DAZ 3D content for you. It watches your downloads folder, finds the DAZ products in new `.zip`, `.rar` and `.7z` files, and copies them into your DAZ library.
+<h1 align="center">Daztaller</h1>
+
+<p align="center">
+  <b>Installs DAZ 3D content from your downloads, automatically</b>
+</p>
+
+<p align="center">
+  <a href="https://github.com/lithmaw/daztaller/releases/latest"><img src="https://img.shields.io/badge/Download_for_Windows-5B4EF0?style=for-the-badge" alt="Download for Windows" /></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/lithmaw/daztaller/releases/latest"><img src="https://img.shields.io/github/v/release/lithmaw/daztaller?style=flat-square&label=version&color=5B4EF0" alt="Latest version" /></a>
+  <a href="https://github.com/lithmaw/daztaller/releases"><img src="https://img.shields.io/github/downloads/lithmaw/daztaller/total?style=flat-square&color=5B4EF0" alt="Downloads" /></a>
+  <img src="https://img.shields.io/badge/windows-10_%7C_11-5B4EF0?style=flat-square" alt="Windows 10 and 11" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5B4EF0?style=flat-square" alt="MIT license" /></a>
+</p>
+
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#good-to-know">Good to know</a> ·
+  <a href="#development">Development</a>
+</p>
 
 ![The Daztaller library, with installed products and their folders](docs/library.webp)
 
-- Existing files are never replaced.
-- Every product can be uninstalled again. Its files go to the Recycle Bin, except on network drives and USB sticks, which don't have one. Daztaller warns you first there.
-- The library view shows where each product is, with filters by figure and type.
-- It can keep watching from the tray, start with Windows, and ask before each install.
-- Rules can send products to different libraries, for example everything for Genesis 8.
-- The product list can be exported and imported.
+Daztaller watches your downloads folder, finds the DAZ products in new `.zip`, `.rar` and `.7z` files, and copies them into your DAZ library.
+
+## Features
+
+- **Nothing gets overwritten.** Files already in your library are never replaced.
+- **Uninstall any product.** Its files go to the Recycle Bin. Network drives and USB sticks don't have one, so Daztaller warns you first there.
+- **See what you have.** The library shows where each product is, with filters by figure and type.
+- **Runs in the background.** It can keep watching from the tray and start with Windows.
+- **You decide.** It can ask before each install.
+- **Several libraries.** Rules can send products to different libraries, for example everything for Genesis 8.
+- **Back up your product list.** Export it, and import it again later.
 
 ## Install
 
@@ -20,11 +49,11 @@ A Windows app that installs DAZ 3D content for you. It watches your downloads fo
 
 If it doesn't open on Windows 10, install Microsoft's [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Windows 11 already has it.
 
-To update, quit Daztaller from its tray icon and replace the file. Your product list and settings are kept.
+## Good to know
 
-By default, an archive goes to the Recycle Bin after it was installed. On network drives and USB sticks it is kept. You can turn that off in the settings.
-
-Daztaller goes online only to look for a new version on GitHub. You can turn that off too.
+- **Updating:** quit Daztaller from its tray icon and replace the file. Your product list and settings are kept.
+- **Archives:** by default, an archive goes to the Recycle Bin after it was installed. On network drives and USB sticks it is kept. You can turn that off in the settings.
+- **Privacy:** Daztaller goes online only to look for a new version on GitHub. You can turn that off too.
 
 ## Development
 
