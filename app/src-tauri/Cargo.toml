@@ -1,0 +1,55 @@
+[package]
+name = "daztaller"
+version = "0.1.0"
+description = "Installs DAZ content from your downloads automatically"
+authors = ["lithmaw"]
+license = "MIT"
+edition = "2024"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "9.9.0", default-features = false, features = ["deflate", "deflate64", "bzip2", "lzma"] }
+unrar = "0.5.8"
+sevenz-rust2 = { version = "0.28.0", default-features = false, features = ["aes256", "bzip2", "deflate", "ppmd", "util"] }
+trash = "5.4.0"
+dirs = "7.0.0"
+base64 = "0.23.1"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+tauri-plugin-dialog = "2.8.4"
+tauri-plugin-notification = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+windows-registry = "0.6.1"
+
+
+# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
+sevenz-rust2 = { version = "0.28.0", features = ["compress"] }
+
+# unrar 0.5.8 with one fix in src/open_archive.rs (search for "Daztaller"). Remove when a release has it.
+[patch.crates-io]
+unrar = { path = "vendor/unrar" }

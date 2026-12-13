@@ -1,0 +1,55 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: app
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: npm ci
+      - run: npm run check
+      - run: node --test src/lib/*.test.mjs
+      - run: npm run build # the Rust build needs the finished UI
+      - run: cargo test --locked
+        working-directory: app/src-tauri
+
+  # A tag such as v0.1.0 publishes a release with the app.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag matches the app's version
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./src-tauri/tauri.conf.json').version")"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: npm ci
+      - run: npx tauri build
+      - run: cp src-tauri/target/release/daztaller.exe Daztaller.exe
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes Daztaller.exe ../THIRD-PARTY-NOTICES.txt
+        env:
+          GH_TOKEN: ${{ github.token }}

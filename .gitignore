@@ -1,0 +1,10 @@
+# Personal logs of the original script
+install-log*.txt
+processed.tsv
+
+# Built apps
+/*.exe
+
+# Personal tool settings
+.claude/
+.vscode/

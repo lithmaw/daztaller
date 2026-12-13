@@ -1,0 +1,217 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn-svelte/tailwind.css";
+@import "@fontsource-variable/inter";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+	--background: #ffffff;
+	--foreground: #1a1a1a;
+	--card: #ffffff;
+	--card-foreground: #1a1a1a;
+	--popover: #ffffff;
+	--popover-foreground: #1a1a1a;
+	--primary: #6155f5;
+	--primary-hover: #4a3de0;
+	--primary-foreground: #ffffff;
+	--link: #4a3de0;
+	--secondary: #f5f5f5;
+	--secondary-hover: #e5e5e5;
+	--secondary-foreground: #1a1a1a;
+	--muted: #f5f5f5;
+	--muted-foreground: #525252;
+	--accent: #f1f0fe;
+	--accent-foreground: #4a3de0;
+	--success: #047857;
+	--warning: #b45309;
+	--destructive: #dc2626;
+	--destructive-hover: #b91c1c;
+	--destructive-foreground: #ffffff;
+	--destructive-text: #b91c1c;
+	--border: #e5e5e5;
+	--input: #d4d4d4;
+	--ring: #776cf7;
+	--sidebar: #fafafa;
+	--sidebar-foreground: #1a1a1a;
+	--sidebar-primary: #6155f5;
+	--sidebar-primary-foreground: #ffffff;
+	--sidebar-accent: #f1f0fe;
+	--sidebar-accent-foreground: #4a3de0;
+	--sidebar-border: #e5e5e5;
+	--sidebar-ring: #776cf7;
+	--chart-1: oklch(0.6231 0.1880 259.8145);
+	--chart-2: oklch(0.5461 0.2152 262.8809);
+	--chart-3: oklch(0.4882 0.2172 264.3763);
+	--chart-4: oklch(0.4244 0.1809 265.6377);
+	--chart-5: oklch(0.3791 0.1378 265.5222);
+	--radius: 0.5rem;
+}
+
+.dark {
+	--background: #0d0d0d;
+	--foreground: #f5f5f5;
+	--card: #151515;
+	--card-foreground: #f5f5f5;
+	--popover: #151515;
+	--popover-foreground: #f5f5f5;
+	--primary: #6155f5;
+	--primary-hover: #4a3de0;
+	--primary-foreground: #ffffff;
+	--link: #958cf9;
+	--secondary: #ebebeb;
+	--secondary-hover: #d4d4d4;
+	--secondary-foreground: #1a1a1a;
+	--muted: #1c1c1c;
+	--muted-foreground: #a3a3a3;
+	--accent: #1e1957;
+	--accent-foreground: #b8b2fb;
+	--success: #4ade80;
+	--warning: #fbbf24;
+	--destructive: #dc2626;
+	--destructive-hover: #b91c1c;
+	--destructive-foreground: #ffffff;
+	--destructive-text: #f87171;
+	--border: #282828;
+	--input: #4a4a4a;
+	--ring: #958cf9;
+	--sidebar: #080808;
+	--sidebar-foreground: #f5f5f5;
+	--sidebar-primary: #6155f5;
+	--sidebar-primary-foreground: #ffffff;
+	--sidebar-accent: #1e1957;
+	--sidebar-accent-foreground: #b8b2fb;
+	--sidebar-border: #282828;
+	--sidebar-ring: #958cf9;
+	--chart-1: oklch(0.7137 0.1434 254.6240);
+	--chart-2: oklch(0.6231 0.1880 259.8145);
+	--chart-3: oklch(0.5461 0.2152 262.8809);
+	--chart-4: oklch(0.4882 0.2172 264.3763);
+	--chart-5: oklch(0.4244 0.1809 265.6377);
+	--radius: 0.5rem;
+}
+
+@theme inline {
+	--font-sans: 'Inter Variable', sans-serif;
+	--color-sidebar-ring: var(--sidebar-ring);
+	--color-sidebar-border: var(--sidebar-border);
+	--color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+	--color-sidebar-accent: var(--sidebar-accent);
+	--color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+	--color-sidebar-primary: var(--sidebar-primary);
+	--color-sidebar-foreground: var(--sidebar-foreground);
+	--color-sidebar: var(--sidebar);
+	--color-chart-5: var(--chart-5);
+	--color-chart-4: var(--chart-4);
+	--color-chart-3: var(--chart-3);
+	--color-chart-2: var(--chart-2);
+	--color-chart-1: var(--chart-1);
+	--color-primary-hover: var(--primary-hover);
+	--color-link: var(--link);
+	--color-secondary-hover: var(--secondary-hover);
+	--color-success: var(--success);
+	--color-warning: var(--warning);
+	--color-destructive-hover: var(--destructive-hover);
+	--color-destructive-foreground: var(--destructive-foreground);
+	--color-destructive-text: var(--destructive-text);
+	--color-ring: var(--ring);
+	--color-input: var(--input);
+	--color-border: var(--border);
+	--color-destructive: var(--destructive);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-accent: var(--accent);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-muted: var(--muted);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-secondary: var(--secondary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-primary: var(--primary);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-popover: var(--popover);
+	--color-card-foreground: var(--card-foreground);
+	--color-card: var(--card);
+	--color-foreground: var(--foreground);
+	--color-background: var(--background);
+	--radius-sm: calc(var(--radius) * 0.5);
+	--radius-md: calc(var(--radius) * 0.75);
+	--radius-lg: var(--radius);
+	--radius-xl: calc(var(--radius) * 1.5);
+	--radius-2xl: calc(var(--radius) * 1.8);
+	--radius-3xl: calc(var(--radius) * 2.2);
+	--radius-4xl: calc(var(--radius) * 2.6);
+}
+
+@theme {
+	/* Starts fast and settles softly. Replaces Tailwind's weaker ease-out everywhere. */
+	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* Dialogs open in 200ms and get out of the way faster. */
+@utility dialog-motion {
+	&[data-state="open"] {
+		animation: dialog-in 200ms var(--ease-out);
+	}
+	&[data-state="closed"] {
+		/* Needs its own name: bits-ui removes the dialog at once if the animation name doesn't change. */
+		animation: dialog-out 140ms var(--ease-out) forwards;
+	}
+}
+@keyframes dialog-in {
+	from {
+		opacity: 0;
+		scale: var(--dialog-from, 1);
+	}
+}
+@keyframes dialog-out {
+	to {
+		opacity: 0;
+		scale: var(--dialog-from, 1);
+	}
+}
+
+/* The highlight behind the picked option: slides to the element whose anchor-name is its position-anchor. */
+@utility slide-to-anchor {
+	position: absolute;
+	inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+	transition: left 220ms var(--ease-out), right 220ms var(--ease-out);
+	@media (prefers-reduced-motion: reduce) {
+		transition: none;
+	}
+}
+
+/* A page or tab comes in from the side its button is on: --from is -1, 0 or 1. Only fades with reduced motion. */
+@utility page-motion {
+	transition: opacity 200ms var(--ease-out), translate 200ms var(--ease-out);
+	@starting-style {
+		opacity: 0;
+		@media (prefers-reduced-motion: no-preference) {
+			translate: calc(var(--from, 0) * 12px) 0;
+		}
+	}
+}
+
+/* Lit-from-above finish for filled controls: primary and destructive buttons, switch on. */
+@utility sheen {
+	@apply inset-shadow-[0_1px_2px_rgb(255_255_255/0.15)];
+	background-image: linear-gradient(rgb(255 255 255 / 0.2), transparent);
+	background-origin: border-box;
+}
+
+@layer base {
+	* {
+		@apply border-border outline-ring/50;
+		scrollbar-width: thin;
+	}
+	body {
+		@apply bg-background text-foreground;
+	}
+	button:not(:disabled) {
+		cursor: pointer;
+	}
+	html {
+		/* Only <main> scrolls. A tooltip past the edge must not bring up scrollbars. */
+		overflow: hidden;
+		scrollbar-color: var(--input) transparent;
+		@apply font-sans;
+	}
+}
