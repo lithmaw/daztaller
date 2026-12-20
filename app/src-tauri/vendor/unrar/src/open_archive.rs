@@ -385,6 +385,71 @@ impl OpenArchive<Process, CursorBeforeFile> {
         Ok(self.process_file_x::<ReadToVec>(None, None)?)
     }
 
+    /// Daztaller: streams the underlying file to `write` in chunks instead of buffering it all in memory.
+    /// Returning `false` from `write` cancels processing.
+    pub fn read_with<F: FnMut(&[u8]) -> bool>(
+        self,
+        mut write: F,
+    ) -> UnrarResult<OpenArchive<Process, CursorBeforeHeader>> {
+        type StreamData<'a> = (&'a mut dyn FnMut(&[u8]) -> bool, Option<widestring::WideCString>);
+        extern "C" fn cb(
+            msg: native::UINT,
+            user_data: native::LPARAM,
+            p1: native::LPARAM,
+            p2: native::LPARAM,
+        ) -> c_int {
+            if user_data == 0 {
+                return 0;
+            }
+            let user_data = unsafe { &mut *(user_data as *mut StreamData<'_>) };
+            match msg {
+                native::UCM_CHANGEVOLUMEW => {
+                    let next = unsafe { widestring::WideCString::from_ptr_str(p1 as *const _) };
+                    user_data.1 = Some(next);
+                    match p2 {
+                        native::RAR_VOL_ASK => -1,
+                        _ => 0,
+                    }
+                }
+                native::UCM_PROCESSDATA => {
+                    if p2 > 0 {
+                        let raw_slice = std::ptr::slice_from_raw_parts(p1 as *const u8, p2 as _);
+                        if !(user_data.0)(unsafe { &*raw_slice }) {
+                            return -1;
+                        }
+                    }
+                    0
+                }
+                _ => 0,
+            }
+        }
+        let mut user_data: StreamData<'_> = (&mut write, None);
+        unsafe {
+            native::RARSetCallback(
+                self.handle.0.as_ptr(),
+                Some(cb),
+                &mut user_data as *mut _ as native::LPARAM,
+            );
+        }
+        let process_result = Code::from(pathed::process_file(
+            self.handle.0.as_ptr(),
+            private::Operation::Test as i32,
+            None,
+            None,
+        ))
+        .unwrap();
+        match process_result {
+            Code::Success => Ok(OpenArchive {
+                extra: CursorBeforeHeader,
+                damaged: self.damaged,
+                handle: self.handle,
+                flags: self.flags,
+                marker: std::marker::PhantomData,
+            }),
+            _ => Err(UnrarError::from(process_result, When::Process)),
+        }
+    }
+
     /// Test the file without extracting it
     pub fn test(self) -> UnrarResult<OpenArchive<Process, CursorBeforeHeader>> {
         Ok(self.process_file::<Test>(None, None)?)

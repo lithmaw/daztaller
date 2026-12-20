@@ -1,6 +1,6 @@
 [package]
 name = "daztaller"
-version = "0.1.0"
+version = "0.1.1"
 description = "Installs DAZ content from your downloads automatically"
 authors = ["lithmaw"]
 license = "MIT"
@@ -50,6 +50,6 @@ strip = true
 tempfile = "3.27.0"
 sevenz-rust2 = { version = "0.28.0", features = ["compress"] }
 
-# unrar 0.5.8 with one fix in src/open_archive.rs (search for "Daztaller"). Remove when a release has it.
+# unrar 0.5.8 with fixes in src/open_archive.rs (search for "Daztaller"): volume-name NUL stop and streaming reads.
 [patch.crates-io]
 unrar = { path = "vendor/unrar" }

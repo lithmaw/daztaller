@@ -258,6 +258,9 @@ pub fn run() {
                 })
                 .build(app)?;
 
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.center();
+            }
             let by_windows = std::env::args().any(|a| a == AUTOSTART_ARG);
             if !(by_windows && settings.start_hidden && settings.configured) {
                 show_window(app.handle());

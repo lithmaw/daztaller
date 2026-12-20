@@ -7,7 +7,7 @@ use base64::Engine;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 
-use crate::engine::content_folder;
+use crate::engine::{content_folder, long_path};
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let c = Connection::open(path)?;
@@ -218,21 +218,42 @@ pub fn uninstall(c: &mut Connection, id: i64, delete: impl FnOnce(&[PathBuf]) ->
     );
     let (owners, users) = (others("product_files"), others("product_existing"));
     let unused: Vec<String> = c
-        .prepare(&format!("SELECT f.rel FROM product_files f WHERE f.product_id = ?1 AND NOT EXISTS (SELECT 1 {owners}) AND NOT EXISTS (SELECT 1 {users})"))
+        .prepare(&format!("SELECT DISTINCT f.rel FROM product_files f WHERE f.product_id = ?1 AND NOT EXISTS (SELECT 1 {owners}) AND NOT EXISTS (SELECT 1 {users})"))
         .and_then(|mut s| s.query_map(params![id, same_library], |r| r.get(0))?.collect())
         .map_err(text)?;
-    let paths: Vec<PathBuf> = unused.iter().map(|f| root.join(f)).filter(|p| p.is_file()).collect();
+    let paths: Vec<PathBuf> = unused.iter().map(|f| root.join(f)).filter(|p| long_path(p).is_file()).collect();
     if !paths.is_empty() {
         delete(&paths)?;
         remove_empty_folders(root, &paths);
     }
     let forget = |c: &mut Connection| {
         let tx = c.transaction()?;
-        // A product that needs a kept file takes it over, so the last one to go deletes it.
-        tx.execute(&format!(
-            "INSERT INTO product_files (product_id, rel)
-             SELECT * FROM (SELECT (SELECT MIN(o.product_id) {users}) AS user, f.rel FROM product_files f WHERE f.product_id = ?1) WHERE user IS NOT NULL"
-        ), params![id, same_library])?;
+        // A product that needs a kept file takes it over when no other owner remains, so the last one to go deletes it.
+        let transfers: Vec<(i64, String)> = tx
+            .prepare(&format!(
+                "SELECT user, rel FROM (
+                     SELECT (SELECT MIN(o.product_id) {users}) AS user, f.rel
+                     FROM product_files f
+                     WHERE f.product_id = ?1 AND NOT EXISTS (SELECT 1 {owners})
+                 ) WHERE user IS NOT NULL"
+            ))?
+            .query_map(params![id, same_library], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        if !transfers.is_empty() {
+            let mut add_owner = tx.prepare(
+                "INSERT INTO product_files (product_id, rel) SELECT ?1, ?2
+                 WHERE NOT EXISTS (SELECT 1 FROM product_files WHERE product_id = ?1 AND rel = ?2 COLLATE NOCASE)",
+            )?;
+            let mut drop_existing = tx.prepare("DELETE FROM product_existing WHERE product_id = ?1 AND rel = ?2 COLLATE NOCASE")?;
+            let mut dec_existing = tx.prepare("UPDATE products SET existing_count = MAX(0, existing_count - ?2) WHERE id = ?1")?;
+            for (user, rel) in &transfers {
+                add_owner.execute(params![user, rel])?;
+                let removed = drop_existing.execute(params![user, rel])?;
+                if removed > 0 {
+                    dec_existing.execute(params![user, removed as i64])?;
+                }
+            }
+        }
         tx.execute("DELETE FROM products WHERE id = ?1", [id])?;
         tx.commit()
     };
@@ -246,7 +267,7 @@ fn remove_empty_folders(root: &Path, deleted: &[PathBuf]) {
     for dir in dirs {
         for d in dir.ancestors().take_while(|d| *d != root) {
             // Fails for a folder that isn't empty.
-            if std::fs::remove_dir(d).is_err() {
+            if std::fs::remove_dir(long_path(d)).is_err() {
                 break;
             }
         }
@@ -442,5 +463,37 @@ mod tests {
             assert!(import(&mut c, &path, |_| true).is_err());
         }
         assert!(list_products(&c).unwrap().is_empty());
+    }
+
+    #[test]
+    fn ownership_transfer_avoids_duplicates_and_updates_existing_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().display().to_string();
+        std::fs::write(dir.path().join("shared.dsf"), "x").unwrap();
+        let shared = ["shared.dsf".to_string()];
+        let mut c = open(Path::new(":memory:")).unwrap();
+        let add = |c: &mut Connection, name, files, existing_files: &[String]| {
+            add_product(c, &NewProduct {
+                name, archive: name, installed_at: 1, library: &lib, folders: vec![],
+                existing: existing_files.len(), thumbnail: None, files, existing_files,
+            }).unwrap()
+        };
+        // Two co-owners (e.g. from an imported list) and one user.
+        let a1 = add(&mut c, "A1", &shared, &[]);
+        let a2 = add(&mut c, "A2", &shared, &[]);
+        let b = add(&mut c, "B", &[], &shared);
+
+        // Removing A1 keeps A2 as owner; B should not get a duplicate yet.
+        assert_eq!(uninstall(&mut c, a1, |_| panic!("A2 still owns it")), Ok(0));
+        let b_row = list_products(&c).unwrap().into_iter().find(|p| p.id == b).unwrap();
+        assert_eq!((b_row.file_count, b_row.existing_count), (0, 1));
+
+        // Removing A2 transfers ownership once to B and moves it out of product_existing.
+        assert_eq!(uninstall(&mut c, a2, |_| panic!("B still needs it")), Ok(0));
+        let b_row = list_products(&c).unwrap().into_iter().find(|p| p.id == b).unwrap();
+        assert_eq!((b_row.file_count, b_row.existing_count), (1, 0));
+
+        // Removing B deletes the file once.
+        assert_eq!(uninstall(&mut c, b, |p| { assert_eq!(p, [dir.path().join("shared.dsf")]); Ok(()) }), Ok(1));
     }
 }

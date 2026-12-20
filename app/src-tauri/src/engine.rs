@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -92,6 +92,42 @@ pub fn rar_volume(name: &str) -> Option<(&str, u32)> {
 /// "x.part2.rar", "x.part03.rar" ... are extracted together with part 1, so they're not handled on their own.
 pub fn is_later_volume(name: &str) -> bool {
     rar_volume(name).is_some_and(|(_, n)| n >= 2)
+}
+
+/// Converts a long Windows path to verbatim `\\?\` form so paths past MAX_PATH (260 chars) work
+/// even when Windows' LongPathsEnabled policy is off.
+pub fn long_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        let mut out = PathBuf::new();
+        let mut prefix = None;
+        for c in path.components() {
+            match c {
+                Component::Prefix(p) => {
+                    prefix = Some(p.kind());
+                    out.push(c.as_os_str());
+                }
+                Component::RootDir => out.push(c.as_os_str()),
+                Component::CurDir => {}
+                Component::ParentDir => { out.pop(); }
+                Component::Normal(s) => out.push(s),
+            }
+        }
+        if out.as_os_str().len() < 240 {
+            return path.to_path_buf();
+        }
+        let s = out.to_string_lossy();
+        match prefix {
+            Some(Prefix::Disk(_)) => PathBuf::from(format!(r"\\?\{s}")),
+            Some(Prefix::UNC(_, _)) => PathBuf::from(format!(r"\\?\UNC\{}", s.trim_start_matches('\\'))),
+            _ => path.to_path_buf(),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
+    }
 }
 
 /// False for names that could leave the folder they are unpacked into: "..", "C:/x", "/x".
@@ -211,7 +247,7 @@ fn list_other(path: &Path, ext: &str) -> Result<Vec<String>, ArcError> {
 }
 
 fn extract_other(path: &Path, ext: &str, dest: &Path) -> Result<(), ArcError> {
-    fs::create_dir_all(dest).map_err(|e| ArcError { msg: e.to_string(), missing_volume: false })?;
+    fs::create_dir_all(long_path(dest)).map_err(|e| ArcError { msg: e.to_string(), missing_volume: false })?;
     if ext == "rar" {
         let mut a = unrar::Archive::new(path).open_for_processing()?;
         while let Some(h) = a.read_header()? {
@@ -220,19 +256,49 @@ fn extract_other(path: &Path, ext: &str, dest: &Path) -> Result<(), ArcError> {
                 a = h.skip()?;
                 continue;
             }
-            // Read, then written here: UnRAR's own extraction also writes alternate data streams, which can
-            // point outside the folder (CVE-2025-8088).
-            // shortcut: one file is held in memory at a time, stream it when files near the size of the RAM turn up.
-            let size = h.entry().unpacked_size as usize;
-            let (mut data, next) = h.read()?;
+            // Streamed here instead of UnRAR's own extraction: UnRAR also writes alternate data streams,
+            // which can point outside the folder (CVE-2025-8088).
+            let size = h.entry().unpacked_size;
+            let to = long_path(&dest.join(without_name_ends(&name)));
+            let mut file = to.parent().map_or(Ok(()), fs::create_dir_all)
+                .and_then(|_| File::create(&to))
+                .map(BufWriter::new)
+                .map_err(|e| ArcError { msg: e.to_string(), missing_volume: false })?;
+            let mut written = 0u64;
+            let mut write_err: Option<io::Error> = None;
+            let next = match h.read_with(|chunk| {
+                // Alternate data streams come after the file's own `size` bytes; ignore them.
+                if written < size {
+                    let take = (size - written).min(chunk.len() as u64) as usize;
+                    if let Err(e) = file.write_all(&chunk[..take]) {
+                        write_err = Some(e);
+                        return false;
+                    }
+                    written += take as u64;
+                }
+                true
+            }) {
+                Ok(next) => next,
+                Err(e) => {
+                    drop(file);
+                    let _ = fs::remove_file(&to);
+                    return Err(match write_err {
+                        Some(io_err) => ArcError { msg: io_err.to_string(), missing_volume: false },
+                        None => e.into(),
+                    });
+                }
+            };
+            if let Err(e) = file.flush() {
+                drop(file);
+                let _ = fs::remove_file(&to);
+                return Err(ArcError { msg: e.to_string(), missing_volume: false });
+            }
+            drop(file);
             // WinRAR can store a repeated file as a reference to the first one, which comes out empty here.
-            if data.len() < size {
+            if written < size {
+                let _ = fs::remove_file(&to);
                 return Err(ArcError { msg: format!("'{name}' is stored as a reference to another file. Unpack the archive with WinRAR."), missing_volume: false });
             }
-            data.truncate(size); // the streams come after the file's own data
-            let to = dest.join(without_name_ends(&name));
-            to.parent().map_or(Ok(()), fs::create_dir_all).and_then(|_| fs::write(&to, data))
-                .map_err(|e| ArcError { msg: e.to_string(), missing_volume: false })?;
             a = next;
         }
     } else {
@@ -242,35 +308,37 @@ fn extract_other(path: &Path, ext: &str, dest: &Path) -> Result<(), ArcError> {
             }
             // safe_join refuses paths outside dest.
             let to = sevenz_rust2::safe_join(dest, &without_name_ends(entry.name()))?;
-            sevenz_rust2::default_entry_extract_fn(entry, data, &to)
+            sevenz_rust2::default_entry_extract_fn(entry, data, &long_path(&to))
         })?;
     }
     Ok(())
 }
 
-fn walk(dir: &Path, root: &Path, out: &mut Vec<Item>) -> io::Result<()> {
-    for e in fs::read_dir(dir)? {
+fn walk(dir: &Path, prefix: &str, out: &mut Vec<Item>) -> io::Result<()> {
+    for e in fs::read_dir(long_path(dir))? {
         let e = e?;
-        let p = e.path();
+        let name = e.file_name().to_string_lossy().into_owned();
+        let rel = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+        let p = dir.join(&name);
         if e.file_type()?.is_dir() {
-            walk(&p, root, out)?;
+            walk(&p, &rel, out)?;
         } else {
-            let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
-            out.push(Item { path: rel, name: e.file_name().to_string_lossy().into_owned(), size: e.metadata()?.len(), source: Source::File(p) });
+            out.push(Item { path: rel, name, size: e.metadata()?.len(), source: Source::File(p) });
         }
     }
     Ok(())
 }
 
 fn copy_item(zip: &mut Option<ZipArchive<File>>, item: &Item, dest: &Path) -> io::Result<()> {
+    let dest = long_path(dest);
     match &item.source {
         Source::Zip(i) => {
             let z = zip.as_mut().expect("zip items come from an open zip");
             let mut f = z.by_index(*i).map_err(io::Error::other)?;
-            io::copy(&mut f, &mut File::create(dest)?)?;
+            io::copy(&mut f, &mut File::create(&dest)?)?;
         }
         Source::File(p) => {
-            fs::copy(p, dest)?;
+            fs::copy(long_path(p), &dest)?;
         }
     }
     Ok(())
@@ -283,7 +351,7 @@ fn read_item(zip: &mut Option<ZipArchive<File>>, item: &Item, limit: u64) -> Opt
     let mut buf = Vec::new();
     match &item.source {
         Source::Zip(i) => { zip.as_mut()?.by_index(*i).ok()?.read_to_end(&mut buf).ok()?; }
-        Source::File(p) => { File::open(p).ok()?.read_to_end(&mut buf).ok()?; }
+        Source::File(p) => { File::open(long_path(p)).ok()?.read_to_end(&mut buf).ok()?; }
     }
     Some(buf)
 }
@@ -379,7 +447,7 @@ fn install_inner(path: &Path, pick: PickLibrary, work: &Path, depth: u32, progre
     // Items: either zip entries or files unpacked into the work folder.
     let mut items: Vec<Item> = Vec::new();
     if ext == "zip" {
-        match File::open(path).map_err(|e| e.to_string()).and_then(|f| ZipArchive::new(f).map_err(|e| e.to_string())) {
+        match File::open(long_path(path)).map_err(|e| e.to_string()).and_then(|f| ZipArchive::new(f).map_err(|e| e.to_string())) {
             Ok(z) => zip = Some(z),
             Err(e) => return fail(res, "the zip is corrupt or incomplete", e),
         }
@@ -417,7 +485,7 @@ fn install_inner(path: &Path, pick: PickLibrary, work: &Path, depth: u32, progre
                 return r;
             }
         }
-        if let Err(e) = walk(&unpacked, &unpacked, &mut items) {
+        if let Err(e) = walk(&unpacked, "", &mut items) {
             return fail(res, "the archive could not be read after unpacking", e);
         }
     }
@@ -461,7 +529,7 @@ fn install_inner(path: &Path, pick: PickLibrary, work: &Path, depth: u32, progre
             res.thumbnail = read_item(&mut zip, &items[i], 40 << 20).and_then(|b| make_thumbnail(&b));
         }
         if let Some(t) = &res.thumbnail { progress(Step::Thumbnail(t)); }
-        let new: Vec<String> = plan.iter().map(|(_, rel)| rel).filter(|rel| !library.join(rel).exists()).cloned().collect();
+        let new: Vec<String> = plan.iter().map(|(_, rel)| rel).filter(|rel| !long_path(&library.join(rel)).exists()).cloned().collect();
         progress(Step::Plan { library: &library, new: &new });
         let copying = |done| progress(Step::Copying { done, total: plan.len() });
         copying(0);
@@ -474,19 +542,20 @@ fn install_inner(path: &Path, pick: PickLibrary, work: &Path, depth: u32, progre
             if let Some(dir) = content_folder(rel) {
                 res.folders.insert(dir.to_string());
             }
-            if dest.exists() {
+            let dest_fs = long_path(&dest);
+            if dest_fs.exists() {
                 res.existing.push(rel.clone());
                 continue;
             }
             // Write to .tmp then rename, so a closed app never leaves a cut-off file that later counts as "existing".
             let mut tmp = dest.clone().into_os_string();
             tmp.push(".tmp");
-            let tmp = PathBuf::from(tmp);
-            let step = dest.parent().map_or(Ok(()), fs::create_dir_all)
-                .and_then(|_| copy_item(&mut zip, &items[*i], &tmp))
-                .and_then(|_| fs::rename(&tmp, &dest));
+            let tmp_fs = long_path(&PathBuf::from(tmp));
+            let step = dest_fs.parent().map_or(Ok(()), fs::create_dir_all)
+                .and_then(|_| copy_item(&mut zip, &items[*i], &tmp_fs))
+                .and_then(|_| fs::rename(&tmp_fs, &dest_fs));
             if let Err(e) = step {
-                let _ = fs::remove_file(&tmp);
+                let _ = fs::remove_file(&tmp_fs);
                 let n = res.installed.len();
                 return fail(res, &format!("an error happened while copying ({n} files were already copied)"), e);
             }
@@ -512,7 +581,7 @@ fn install_inner(path: &Path, pick: PickLibrary, work: &Path, depth: u32, progre
                     let n = dirs.len();
                     let dir = dirs.entry(key).or_insert_with(|| work.join(format!("i{n}"))).clone();
                     let p = dir.join(&it.name);
-                    if let Err(e) = fs::create_dir_all(&dir).and_then(|_| copy_item(&mut zip, it, &p)) {
+                    if let Err(e) = fs::create_dir_all(long_path(&dir)).and_then(|_| copy_item(&mut zip, it, &p)) {
                         return fail(res, "an inner archive could not be unpacked", e);
                     }
                     p
@@ -889,5 +958,21 @@ mod tests {
         let r = install_archive(&part1, &|_| e.lib.clone(), &e.tmp, &|_| {});
         assert_eq!(r.status, Status::Installed, "{}", r.detail);
         assert!(e.lib.join("People/Genesis 8 Male/Poses/M/Big.duf").exists());
+    }
+
+    #[test]
+    fn installs_paths_longer_than_windows_max_path() {
+        let e = env();
+        let seg = "VeryLongFolderNameSegment1234567890";
+        let deep = format!("People/Genesis 9/Clothing/{seg}/{seg}/{seg}/{seg}/{seg}/{seg}/Dress.duf");
+        assert!(e.lib.join(&deep).to_string_lossy().len() > 260);
+        let z = e.root.join("Deep.zip");
+        make_zip(&z, &[(&deep, b"duf")]);
+        let r = install_archive(&z, &|_| e.lib.clone(), &e.tmp, &|_| {});
+        assert_eq!((r.status, r.installed.len()), (Status::Installed, 1), "{}", r.detail);
+        assert!(long_path(&e.lib.join(&deep)).is_file());
+        // Second time: recognized as existing rather than failing on MAX_PATH.
+        let r = install_archive(&z, &|_| e.lib.clone(), &e.tmp, &|_| {});
+        assert_eq!((r.status, r.installed.len(), r.existing.len()), (Status::Installed, 0, 1));
     }
 }

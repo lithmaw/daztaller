@@ -3,9 +3,20 @@ import { invoke } from "@tauri-apps/api/core";
 
 const REPO = "lithmaw/daztaller";
 
-/** Compares "1.10.0" style versions. A leading "v" is ignored. */
+/** Compares "1.10.0" style versions. A leading "v" is ignored, and pre-releases sort before their release. */
 export function isNewer(version: string, current: string): boolean {
-  return version.replace(/^v/, "").localeCompare(current.replace(/^v/, ""), undefined, { numeric: true }) > 0;
+  const parse = (s: string) => {
+    const [core, pre = ""] = s.trim().replace(/^v/i, "").split("+", 1)[0].split("-", 2);
+    return { nums: core.split(".").map((n) => Number(n) || 0), pre };
+  };
+  const a = parse(version);
+  const b = parse(current);
+  for (let i = 0; i < Math.max(a.nums.length, b.nums.length); i++) {
+    const diff = (a.nums[i] ?? 0) - (b.nums[i] ?? 0);
+    if (diff !== 0) return diff > 0;
+  }
+  if (!!a.pre !== !!b.pre) return !a.pre;
+  return a.pre.localeCompare(b.pre, undefined, { numeric: true }) > 0;
 }
 
 /** The newer version on GitHub, or null when this one is current. */

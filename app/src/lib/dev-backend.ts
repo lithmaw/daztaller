@@ -70,7 +70,7 @@ export function start() {
       case "import_products": return [3, 2];
       case "plugin:dialog|open": return "E:\\Picked folder";
       case "plugin:dialog|save": return "E:\\Daztaller products.db";
-      case "plugin:app|version": return "0.1.0";
+      case "plugin:app|version": return "0.1.1";
     }
   }, { shouldMockEvents: true });
 

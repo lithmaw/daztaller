@@ -19,6 +19,7 @@ const POLL: Duration = Duration::from_secs(5);
 const SETTLE: Duration = Duration::from_secs(10);
 const GIVE_UP_WAITING: Duration = Duration::from_secs(30 * 60);
 const MAX_ACTIVITY: usize = 200;
+const MAX_RECYCLED: usize = 500;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -153,15 +154,31 @@ struct WatchState {
     dirs: HashSet<String>,
     /// Keys (see `key`) of archives in a watched folder that were there before, or were handled and stayed.
     seen: HashSet<String>,
+    /// Keys of archives Daztaller installed and moved to the Recycle Bin, so restoring one doesn't re-install it.
+    recycled: VecDeque<String>,
 }
 
 impl WatchState {
-    /// Starts from what is there now, unless missed archives are wanted.
+    /// Starts from what is there now, unless missed archives are wanted. Recycled keys always stay.
     fn load(path: &Path, keep: bool) -> Self {
+        let mut st: Self = fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         if !keep {
-            return Self::default();
+            st.dirs.clear();
+            st.seen.clear();
         }
-        fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        st
+    }
+
+    fn is_known(&self, key: &str) -> bool {
+        self.seen.contains(key) || self.recycled.iter().any(|k| k == key)
+    }
+
+    fn mark_recycled(&mut self, key: String) {
+        self.recycled.retain(|k| k != &key);
+        self.recycled.push_back(key);
+        while self.recycled.len() > MAX_RECYCLED {
+            self.recycled.pop_front();
+        }
     }
 
     /// Takes in the keys of the archives in each watched folder, None when it can't be read. Every archive that
@@ -219,7 +236,7 @@ impl Unfinished {
         let mut u: Unfinished = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
         let library = Path::new(&u.library);
         if library.is_dir() {
-            u.files.retain(|f| library.join(f).is_file());
+            u.files.retain(|f| engine::long_path(&library.join(f)).is_file());
         }
         if !u.files.is_empty() {
             let folders: std::collections::BTreeSet<String> = u.files.iter().filter_map(|f| engine::content_folder(f)).map(String::from).collect();
@@ -316,25 +333,32 @@ fn other_volumes(path: &Path, include_downloading: bool) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Finished downloading: old enough, not empty, all parts done, and no other program has it open.
-fn ready(path: &Path, meta: &fs::Metadata) -> bool {
-    // Some browsers (Firefox) make an empty placeholder and download into a separate .part file.
-    if age(meta.modified()) < SETTLE || meta.len() == 0 {
-        return false;
-    }
-    for v in other_volumes(path, true) {
-        let Ok(m) = fs::metadata(&v) else { return false };
-        let done = v.extension().is_some_and(|e| e.eq_ignore_ascii_case("rar"));
-        if !done || m.len() == 0 || age(m.modified()) < SETTLE {
-            return false;
-        }
-    }
+fn is_unlocked(path: &Path) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
         fs::OpenOptions::new().read(true).share_mode(0).open(path).is_ok()
     }
     #[cfg(not(windows))]
+    {
+        let _ = path;
+        true
+    }
+}
+
+/// Finished downloading: old enough, not empty, all parts done, and no other program has any part open.
+fn ready(path: &Path, meta: &fs::Metadata) -> bool {
+    // Some browsers (Firefox) make an empty placeholder and download into a separate .part file.
+    if age(meta.modified()) < SETTLE || meta.len() == 0 || !is_unlocked(path) {
+        return false;
+    }
+    for v in other_volumes(path, true) {
+        let Ok(m) = fs::metadata(&v) else { return false };
+        let done = v.extension().is_some_and(|e| e.eq_ignore_ascii_case("rar"));
+        if !done || m.len() == 0 || age(m.modified()) < SETTLE || !is_unlocked(&v) {
+            return false;
+        }
+    }
     true
 }
 
@@ -450,6 +474,11 @@ impl Watcher {
         self.state.save(&self.state_path);
     }
 
+    fn mark_recycled(&mut self, key: String) {
+        self.state.mark_recycled(key);
+        self.state.save(&self.state_path);
+    }
+
     fn pass(&mut self, s: &Settings) {
         let mut asking = Vec::new();
         let mut archives = Vec::new();
@@ -477,7 +506,7 @@ impl Watcher {
         }
         for (path, meta, name, key) in archives {
             let resuming = self.resume.as_ref().is_some_and(|u| u.key == key);
-            if self.state.seen.contains(&key) && !resuming {
+            if self.state.is_known(&key) && !resuming {
                 continue;
             }
             if !ready(&path, &meta) {
@@ -503,11 +532,15 @@ impl Watcher {
             let approved = answer == Some(true);
             // Reading a big archive's file list is slow, so it's done once.
             let asked = self.shared.pending.lock().unwrap().iter().any(|p| p.key == key);
-            if s.ask_first && !approved && (asked || engine::looks_like_daz(&path)) {
-                asking.push(Pending { key, name: file_title(&name), archive: name, size: meta.len() });
+            if s.paused && !approved {
+                // Keep already-pending prompts visible, but don't scan or ask about new archives while paused.
+                if asked && s.ask_first {
+                    asking.push(Pending { key, name: file_title(&name), archive: name, size: meta.len() });
+                }
                 continue;
             }
-            if s.paused && !approved {
+            if s.ask_first && !approved && (asked || engine::looks_like_daz(&path)) {
+                asking.push(Pending { key, name: file_title(&name), archive: name, size: meta.len() });
                 continue;
             }
             let shared = self.shared.clone();
@@ -672,7 +705,10 @@ impl Watcher {
                     let mut files = vec![path.to_path_buf()];
                     files.extend(other_volumes(path, false));
                     match trash::delete_all(&files) {
-                        Ok(()) => details.push("Archive moved to the Recycle Bin".into()),
+                        Ok(()) => {
+                            self.mark_recycled(key);
+                            details.push("Archive moved to the Recycle Bin".into());
+                        }
                         Err(e) => {
                             self.mark_seen(key);
                             details.push(format!("Couldn't delete the archive: {e}"));
@@ -769,10 +805,52 @@ mod tests {
         let kept = dir.path().join("kept.zip");
         fs::write(&kept, "x").unwrap();
         let key = key(&kept, &fs::metadata(&kept).unwrap());
-        WatchState { dirs: ["D".into()].into(), seen: [key.clone()].into() }.save(&path);
+        WatchState { dirs: ["D".into()].into(), seen: [key.clone()].into(), ..Default::default() }.save(&path);
         assert!(WatchState::load(&path, true).seen.contains(&key));
         assert!(WatchState::load(&path, false) == WatchState::default());
         assert!(WatchState::load(&dir.path().join("none.json"), true) == WatchState::default());
+    }
+
+    #[test]
+    fn restored_recycled_archive_is_not_treated_as_new() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let a = "D:\\A".to_string();
+        let recycled = "D:\\A\\installed.zip|100|1000";
+        let keys = |names: &[&str]| Some(names.iter().map(|n| n.to_string()).collect::<HashSet<_>>());
+        let mut st = WatchState::default();
+        st.mark_recycled(recycled.into());
+        st.save(&path);
+        // Gone from Downloads (sitting in Recycle Bin): still remembered.
+        st.update(&[(&a, keys(&[]))]);
+        assert!(st.is_known(recycled));
+        // Restored from Recycle Bin with the same path, size and mtime: still ignored.
+        st.update(&[(&a, keys(&[recycled]))]);
+        assert!(st.is_known(recycled));
+        // Still remembered after a restart even when install_missed is off.
+        let reloaded = WatchState::load(&path, false);
+        assert!(reloaded.is_known(recycled));
+        // Re-downloaded with a new timestamp: treated as new.
+        assert!(!reloaded.is_known("D:\\A\\installed.zip|100|2000"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn multipart_rar_is_not_ready_while_later_volume_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let p1 = dir.path().join("pack.part1.rar");
+        let p2 = dir.path().join("pack.part2.rar");
+        let old = SystemTime::now() - Duration::from_secs(60);
+        for p in [&p1, &p2] {
+            fs::write(p, "x").unwrap();
+            fs::File::options().write(true).open(p).unwrap().set_modified(old).unwrap();
+        }
+        let meta = fs::metadata(&p1).unwrap();
+        assert!(ready(&p1, &meta));
+        let hold = fs::File::options().write(true).open(&p2).unwrap();
+        assert!(!ready(&p1, &meta));
+        drop(hold);
+        assert!(ready(&p1, &meta));
     }
 
     #[test]
