@@ -17,7 +17,8 @@
   import FolderField from "$lib/components/folder-field.svelte";
   import Segments from "$lib/components/segments.svelte";
   import type { Settings } from "$lib/settings";
-  import { findUpdate, openReleasePage } from "$lib/updates";
+  import { offerUpdate } from "$lib/update-toast";
+  import { findUpdate } from "$lib/updates";
   import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
   import XIcon from "@lucide/svelte/icons/x";
 
@@ -90,7 +91,7 @@
     checking = true;
     try {
       const version = await findUpdate();
-      if (version) toast.info(`Daztaller ${version} is available`, { action: { label: "Download", onClick: openReleasePage } });
+      if (version) offerUpdate(version);
       else toast.success("You have the latest version");
     } catch (e) {
       toast.error("Couldn't check for updates", { description: e instanceof Error ? e.message : String(e) });
@@ -231,7 +232,7 @@
   {#snippet check()}
     <Button variant="secondary" disabled={checking} onclick={checkNow}>{checking ? "Checking…" : "Check now"}</Button>
   {/snippet}
-  {#await getVersion() then version}{@render row(`Version ${version}`, "New versions open in your browser to download.", check)}{/await}
+  {#await getVersion() then version}{@render row(`Version ${version}`, "New versions install with one click, then Daztaller restarts.", check)}{/await}
 {/snippet}
 
 <Tabs.Root bind:value={() => tab, pickTab} class="group/tabs mx-auto w-full max-w-[688px] px-6 pb-8" data-instant={instant || undefined}>

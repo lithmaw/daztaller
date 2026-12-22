@@ -51,9 +51,9 @@ If it doesn't open on Windows 10, install Microsoft's [WebView2 Runtime](https:/
 
 ## Good to know
 
-- **Updating:** quit Daztaller from its tray icon and replace the file. Your product list and settings are kept.
+- **Updating:** choose **Update now** when Daztaller tells you about a new version. It downloads the update and restarts. In version 0.1.1 and older, quit Daztaller from its tray icon and replace the file instead. Your product list and settings are kept.
 - **Archives:** by default, an archive goes to the Recycle Bin after it was installed. On network drives and USB sticks it is kept. You can turn that off in the settings.
-- **Privacy:** Daztaller goes online only to look for a new version on GitHub. You can turn that off too.
+- **Privacy:** Daztaller goes online only to look for a new version on GitHub, and to download it when you choose to update. You can turn the check off too.
 
 ## Development
 

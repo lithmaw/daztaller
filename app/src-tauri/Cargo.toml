@@ -1,6 +1,6 @@
 [package]
 name = "daztaller"
-version = "0.1.1"
+version = "0.1.2"
 description = "Installs DAZ content from your downloads automatically"
 authors = ["lithmaw"]
 license = "MIT"
@@ -27,6 +27,7 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate", "def
 unrar = "0.5.8"
 sevenz-rust2 = { version = "0.28.0", default-features = false, features = ["aes256", "bzip2", "deflate", "ppmd", "util"] }
 trash = "5.4.0"
+sha2 = "0.11.2"
 dirs = "7.0.0"
 base64 = "0.23.1"
 rusqlite = { version = "0.43.0", features = ["bundled"] }

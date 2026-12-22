@@ -22,7 +22,8 @@
   import Hint from "$lib/components/hint.svelte";
   import SettingsPanel from "$lib/components/settings-panel.svelte";
   import type { Settings } from "$lib/settings";
-  import { findUpdate, openReleasePage } from "$lib/updates";
+  import { offerUpdate } from "$lib/update-toast";
+  import { findUpdate } from "$lib/updates";
   import SetupArt from "$lib/components/setup-art.svelte";
 
   import SearchIcon from "@lucide/svelte/icons/search";
@@ -206,7 +207,7 @@
       if (settings.checkUpdates) {
         // Being offline isn't worth a message at every start.
         const version = await findUpdate().catch(() => null);
-        if (version) toast.info(`Daztaller ${version} is available`, { duration: 15000, action: { label: "Download", onClick: openReleasePage } });
+        if (version) offerUpdate(version);
       }
     })();
     return () => unlisten.forEach((u) => u.then((f) => f()));

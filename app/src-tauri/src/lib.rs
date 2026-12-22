@@ -1,5 +1,6 @@
 pub mod db;
 pub mod engine;
+mod update;
 mod watcher;
 
 use std::path::{Component, Path, PathBuf};
@@ -35,6 +36,10 @@ fn show_window(app: &AppHandle) {
 
 /// Closes the app, after the install or uninstall that is running.
 fn finish_and_quit(app: &AppHandle) {
+    finish_then(app, |app| app.exit(0));
+}
+
+fn finish_then(app: &AppHandle, then: impl FnOnce(&AppHandle) + Send + 'static) {
     let app = app.clone();
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.hide();
@@ -47,7 +52,7 @@ fn finish_and_quit(app: &AppHandle) {
             let _ = app.notification().builder().title("Daztaller is closing").body("It finishes the current install first.").show();
         }
         let _busy = shared.busy.lock();
-        app.exit(0);
+        then(&app);
     });
 }
 
@@ -141,6 +146,24 @@ fn answer_close(app: AppHandle, state: State<AppState>, to_tray: bool, keep_in_t
     }
 }
 
+/// Replaces the app with the latest version and restarts it.
+#[tauri::command(async)]
+fn install_update(app: AppHandle) -> Result<(), String> {
+    if tauri::is_dev() {
+        return Err("Only the released app can update itself".into());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    update::install_latest(&exe)?;
+    finish_then(&app, move |app| {
+        // Otherwise the new app only brings up this one.
+        tauri_plugin_single_instance::destroy(app);
+        // Not app.restart(): it repeats AUTOSTART_ARG, which can start the app hidden.
+        let _ = std::process::Command::new(exe).spawn();
+        app.exit(0);
+    });
+    Ok(())
+}
+
 #[tauri::command]
 fn answer_pending(state: State<AppState>, key: String, install: bool) {
     state.0.pending.lock().unwrap().retain(|p| p.key != key);
@@ -220,6 +243,9 @@ pub fn run() {
             let settings = shared.settings.lock().unwrap().clone();
             app.manage(AppState(shared.clone()));
             if !tauri::is_dev() {
+                if let Ok(exe) = std::env::current_exe() {
+                    update::remove_old(&exe);
+                }
                 // No installer registers the app, so without this its notifications show the identifier as their name.
                 let _ = windows_registry::CURRENT_USER
                     .create(format!(r"Software\Classes\AppUserModelId\{}", app.config().identifier))
@@ -286,7 +312,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            get_state, save_settings, list_products, uninstall_product, open_product_folder, answer_pending, answer_close, export_products, import_products, has_recycle_bin
+            get_state, save_settings, list_products, uninstall_product, open_product_folder, answer_pending, answer_close, install_update, export_products, import_products, has_recycle_bin
         ])
         .run(context)
         .expect("error while running tauri application");

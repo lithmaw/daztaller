@@ -67,10 +67,11 @@ export function start() {
       }
       // Products on E: show the warning of a drive without a Recycle Bin.
       case "has_recycle_bin": return !a.dir.startsWith("E:");
+      case "install_update": return new Promise((_, fail) => setTimeout(() => fail("Sample data can't be updated"), 2000));
       case "import_products": return [3, 2];
       case "plugin:dialog|open": return "E:\\Picked folder";
       case "plugin:dialog|save": return "E:\\Daztaller products.db";
-      case "plugin:app|version": return "0.1.1";
+      case "plugin:app|version": return "0.1.2";
     }
   }, { shouldMockEvents: true });
 
